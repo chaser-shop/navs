@@ -8,6 +8,8 @@ create table if not exists contacts(name text primary key, streak bool default f
   enabled bool default true, seen_at timestamptz default now());
 alter table contacts add column if not exists avatar text;
 alter table contacts add column if not exists username text;
+alter table contacts add column if not exists active boolean not null default true;
+alter table contacts add column if not exists manual boolean;
 create table if not exists log(id serial primary key, ts timestamptz default now(),
   kind text, contact text, detail text, status text);
 create table if not exists sent(day date, contact text, primary key(day, contact));

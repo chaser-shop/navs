@@ -172,8 +172,40 @@ def user_via_chat(pg, it, name, me):
         pass
     return None
 
+# Measure the list that contains chat rows. Wheel events at a fixed screen
+# position alone cannot confirm that the full list has been traversed.
+SCAN_SCROLL_JS = """([selector, action]) => {
+  const rows = Array.from(document.querySelectorAll(selector));
+  const row = rows[0];
+  let shortList = false;
+  for (let el = row && row.parentElement; el; el = el.parentElement) {
+    if (!el.clientHeight || !/auto|scroll|overlay/.test(getComputedStyle(el).overflowY)) continue;
+    if (el.scrollHeight <= el.clientHeight + 2) {
+      if (rows.every(r => el.contains(r))) shortList = true;
+      continue;
+    }
+    if (action === 'top') el.scrollTop = 0;
+    if (action === 'down') el.scrollTop += el.clientHeight * 0.75;
+    return {top: el.scrollTop <= 2, bottom: el.scrollTop + el.clientHeight >= el.scrollHeight - 2};
+  }
+  return shortList ? {top: true, bottom: true} : null;
+}"""
+
+def scan_scroll(pg, action):
+    state = pg.evaluate(SCAN_SCROLL_JS, [SEL["item"] + ", " + SEL["alt"], action])
+    if state is None and action != "measure":
+        scroll_list(pg, action)
+    elif action != "measure":
+        pg.wait_for_timeout(1200)
+    return state or {}
+
 def scan(pg, have=(), refresh_users=False):
-    scroll_list(pg, "top"); seen = {}; dups = set(); idle = 0; tries = {}; got = fail = 0; dumped = False
+    scan_scroll(pg, "top")
+    from_top = scan_scroll(pg, "measure").get("top", False)
+    complete = False
+    continuous = True
+    previous_step = set()
+    seen = {}; dups = set(); idle = 0; tries = {}; got = fail = 0; dumped = False
     me = own_user() if refresh_users else ""
     heartbeat_at = time.monotonic()
     for _ in range(100):
@@ -183,7 +215,9 @@ def scan(pg, have=(), refresh_users=False):
                 db.put("heartbeat", time.time())
                 heartbeat_at = time.monotonic()
             name = item_info(it)[0]
-            if not name: continue
+            if not name:
+                continuous = False
+                continue
             if name in step: dups.add(name)
             step.add(name)
             if name not in seen:
@@ -202,13 +236,18 @@ def scan(pg, have=(), refresh_users=False):
             elif seen[name][1] is None and name not in have and tries.get(name, 0) < 2:  # аватарка не встигла — ще спроба
                 tries[name] = tries.get(name, 0) + 1; a = shot_avatar(it)
                 if a: seen[name] = (seen[name][0], a, seen[name][2])
+        if not step or (previous_step and step.isdisjoint(previous_step)):
+            continuous = False
+        previous_step = step
         idle = 0 if new else idle + 1
-        if idle >= 4: break
-        scroll_list(pg, "down")
+        if idle >= 4:
+            complete = bool(continuous and seen and step and from_top and scan_scroll(pg, "measure").get("bottom"))
+            break
+        scan_scroll(pg, "down")
     scroll_list(pg, "top")
     if refresh_users: db.log("info", None, f"Профілі з шапки чату: знайдено {got}, не знайдено {fail}", "ok" if got or not fail else "error")
     if dups: db.log("info", None, "Чати з однаковим іменем об'єднано в один контакт: " + ", ".join(sorted(dups))[:200], "error")
-    return [(n, v[0], v[1], v[2]) for n, v in seen.items()]
+    return [(n, v[0], v[1], v[2]) for n, v in seen.items()], complete
 
 
 
@@ -258,22 +297,36 @@ def chat_videos(pg):  # лише ВХІДНІ відео (повідомленн
 
 def sync_contacts(pg, users=True):
     with db.cur() as k:
-        k.execute("select name from contacts where avatar is not null"); have = {r["name"] for r in k.fetchall()}
-    found = scan(pg, have, refresh_users=users)
+        k.execute("select name from contacts where active and avatar is not null"); have = {r["name"] for r in k.fetchall()}
+    found, complete = scan(pg, have, refresh_users=users)
+    archived = 0
     with db.cur() as k:
-        k.execute("update contacts set streak=false")
         for n, s, a, u in found:
-            k.execute("insert into contacts(name,streak,enabled,avatar,username) values(%s,%s,false,%s,%s) on conflict(name) do update "
-                      "set streak=excluded.streak, seen_at=now(), avatar=coalesce(excluded.avatar, contacts.avatar), "
-                      "username=coalesce(excluded.username, contacts.username)", (n, s, a, u))
-    db.log("info", None, f"Знайдено чатів: {len(found)}, нових аватарок: {sum(1 for f in found if f[2])}, посилань на профіль: {sum(1 for f in found if f[3])}")
+            k.execute("insert into contacts(name,streak,enabled,avatar,username,manual) values(%s,%s,false,%s,%s,false) "
+                      "on conflict(name) do update set active=true, streak=excluded.streak, seen_at=now(), "
+                      "enabled=contacts.enabled and contacts.active, "
+                      "avatar=coalesce(excluded.avatar, case when contacts.active then contacts.avatar end), "
+                      "username=coalesce(excluded.username, case when contacts.active then contacts.username end)",
+                      (n, s, a, u))
+        if users and complete:
+            # Legacy rows have no source flag. Preserve possible manually added
+            # recipients without any observed TikTok metadata.
+            k.execute("update contacts set active=false, streak=false where active "
+                      "and not coalesce(manual, enabled and avatar is null and username is null and not streak) "
+                      "and not (name = any(%s))", ([r[0] for r in found],))
+            archived = k.rowcount
+    detail = (f"Знайдено чатів: {len(found)}, нових аватарок: {sum(1 for r in found if r[2])}, "
+              f"посилань на профіль: {sum(1 for r in found if r[3])}")
+    if users:
+        detail += f", приховано відсутніх: {archived}" if complete else ", повноту списку не підтверджено"
+    db.log("info", None, detail)
 
 def daily(pg, today):
     letter = (db.get("emoji") or "").strip()  # той самий текст, що й для відповідей на відео
     if not letter: raise RuntimeError("Не задано текст повідомлення (вкладка «Авто»)")
     sync_contacts(pg, users=False)
     with db.cur() as k:
-        k.execute("select name from contacts where enabled")
+        k.execute("select name from contacts where active and enabled")
         names = [r["name"] for r in k.fetchall()]
     db.log("info", None, f"Текст «{letter[:60]}»: вибрано для надсилання {len(names)}")
     for n in names:
@@ -289,7 +342,7 @@ def daily(pg, today):
 def videos(pg):
     emoji = db.get("emoji"); today = dt.datetime.now(ZoneInfo(db.get("tz"))).date().isoformat()
     with db.cur() as k:
-        k.execute("select name from contacts where enabled"); on = {r["name"] for r in k.fetchall()}
+        k.execute("select name from contacts where active and enabled"); on = {r["name"] for r in k.fetchall()}
     scroll_list(pg, "top"); todo = []
     for it in items(pg):
         name, preview, tm = item_info(it)

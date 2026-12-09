@@ -33,9 +33,9 @@ def me(r: Request): return {"ok": bool(r.session.get("ok"))}
 @app.get("/api/status", dependencies=D)
 def status():
     with db.cur() as k:
-        k.execute("select count(*) c from contacts"); c = k.fetchone()["c"]
+        k.execute("select count(*) c from contacts where active"); c = k.fetchone()["c"]
         k.execute("select count(*) c from log where kind='letter' and status='ok'"); s = k.fetchone()["c"]
-        k.execute("select count(*) c from contacts where enabled"); sel = k.fetchone()["c"]
+        k.execute("select count(*) c from contacts where active and enabled"); sel = k.fetchone()["c"]
     hb = float(db.get("heartbeat") or 0); i = int(db.get("alpha_idx"))
     prof = db.get("profile")
     return {"profile": json.loads(prof) if prof else None, "cmd": db.get("cmd"), "selected": sel, "worker_online": time.time() - hb < 180, "running": db.get("running") == "1",
@@ -69,12 +69,12 @@ async def put_settings(r: Request):
 @app.get("/api/contacts", dependencies=D)
 def contacts(q: str = ""):
     with db.cur() as k:
-        k.execute("select name,username,streak,enabled,(avatar is not null) as has_av from contacts where name ilike %s order by lower(name)", (f"%{q}%",))
+        k.execute("select name,username,streak,enabled,(avatar is not null) as has_av from contacts where active and name ilike %s order by lower(name)", (f"%{q}%",))
         return k.fetchall()
 @app.post("/api/contacts/toggle", dependencies=D)
 async def toggle(r: Request):
     d = await r.json()
-    with db.cur() as k: k.execute("update contacts set enabled=%s where name=%s", (bool(d["enabled"]), d["name"]))
+    with db.cur() as k: k.execute("update contacts set enabled=%s where active and name=%s", (bool(d["enabled"]), d["name"]))
     return {"ok": True}
 
 @app.get("/api/history", dependencies=D)
@@ -105,13 +105,13 @@ def del_cookies():
 async def bulk(r: Request):
     d = await r.json()
     with db.cur() as k:
-        k.execute("update contacts set enabled=%s where streak or not %s", (bool(d["enabled"]), bool(d.get("streak_only"))))
+        k.execute("update contacts set enabled=%s where active and (streak or not %s)", (bool(d["enabled"]), bool(d.get("streak_only"))))
     return {"ok": True}
 @app.post("/api/contacts/add", dependencies=D)
 async def add(r: Request):
     n = ((await r.json()).get("name") or "").strip()
     if not n: raise HTTPException(400, "Введіть ім'я")
-    with db.cur() as k: k.execute("insert into contacts(name,enabled) values(%s,true) on conflict do nothing", (n,))
+    with db.cur() as k: k.execute("insert into contacts(name,enabled,manual) values(%s,true,true) on conflict(name) do update set active=true,manual=true,enabled=case when contacts.active then contacts.enabled else true end", (n,))
     return {"ok": True}
 @app.post("/api/refresh", dependencies=D)
 def refresh(): db.put("cmd", "refresh"); return {"ok": True}
