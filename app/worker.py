@@ -257,12 +257,13 @@ def sync_contacts(pg, users=True):
     db.log("info", None, f"Знайдено чатів: {len(found)}, нових аватарок: {sum(1 for f in found if f[2])}, посилань на профіль: {sum(1 for f in found if f[3])}")
 
 def daily(pg, today):
-    idx = int(db.get("alpha_idx")) % len(ALPHABET); letter = ALPHABET[idx]
+    letter = (db.get("emoji") or "").strip()  # той самий текст, що й для відповідей на відео
+    if not letter: raise RuntimeError("Не задано текст повідомлення (вкладка «Авто»)")
     sync_contacts(pg, users=False)
     with db.cur() as k:
         k.execute("select name from contacts where enabled")
         names = [r["name"] for r in k.fetchall()]
-    db.log("info", None, f"Літера «{letter}»: вибрано для надсилання {len(names)}")
+    db.log("info", None, f"Текст «{letter[:60]}»: вибрано для надсилання {len(names)}")
     for n in names:
         with db.cur() as k:
             k.execute("insert into sent values(%s,%s) on conflict do nothing", (today, n)); fresh = k.rowcount == 1
@@ -271,7 +272,6 @@ def daily(pg, today):
             if not open_chat(pg, n): raise RuntimeError("чат не знайдено")
             send(pg, letter); db.log("letter", n, letter)
         except Exception as e: db.log("letter", n, letter, "error: " + str(e)[:200]); diag(pg)
-    db.put("alpha_idx", (idx + 1) % len(ALPHABET))
 
 
 def videos(pg):

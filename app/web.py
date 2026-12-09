@@ -37,10 +37,9 @@ def status():
         k.execute("select count(*) c from log where kind='letter' and status='ok'"); s = k.fetchone()["c"]
         k.execute("select count(*) c from contacts where enabled"); sel = k.fetchone()["c"]
     hb = float(db.get("heartbeat") or 0); i = int(db.get("alpha_idx"))
-    from .worker import ALPHABET
     prof = db.get("profile")
     return {"profile": json.loads(prof) if prof else None, "cmd": db.get("cmd"), "selected": sel, "worker_online": time.time() - hb < 180, "running": db.get("running") == "1",
-            "last_run": db.get("last_run"), "next_letter": ALPHABET[i % 33], "contacts": c, "sent": s,
+            "last_run": db.get("last_run"), "next_text": db.get("emoji"), "contacts": c, "sent": s,
             "auth": db.get("auth") or ("ok" if db.get("cookies") else "none")}
 @app.post("/api/running", dependencies=D)
 async def running(r: Request): db.put("running", "1" if (await r.json()).get("on") else "0"); return {"ok": True}
