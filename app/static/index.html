@@ -179,7 +179,7 @@ async function home(){const my=nav;const s=await api('status');if(!s)return;cons
 
 async function contacts(){const my=nav;const c=await api('contacts');if(!c)return;
  const row=(x,i)=>`<div class="crow${x.enabled?' on':''}" style="--i:${Math.min(i,14)}">${av(x)}<div class=cb><a class=nick href="${esc(profUrl(x))}" target=_blank rel="noopener noreferrer" title="${x.username?'Відкрити профіль у TikTok':'Знайти в TikTok'}">${esc(x.name)}</a><small>${x.streak?'🔥 серія · ':''}${x.username?'@'+esc(x.username):'профіль: пошук у TikTok'}</small></div><label class=sw><input type=checkbox data-i=${i} ${x.enabled?'checked':''} aria-label="Діалог з ${esc(x.name)}"><span></span></label></div>`;
- if(!paint(`<h2>Контакти</h2><p>Позначте, з ким вести діалоги. Літери та смайлики йдуть лише вибраним. Натисніть на нік — відкриється профіль у TikTok.</p>
+ if(!paint(`<h2>Контакти</h2><p>Позначте, з ким вести діалоги. Літери та відповіді на відео йдуть лише вибраним. Натисніть на нік — відкриється профіль у TikTok.</p>
  <div class=row><button class="b ghost" id=rf>Оновити список із TikTok</button><button class="b ghost" id=all>Вибрати всіх</button><button class="b ghost" id=none>Зняти всіх</button></div>
  <div class=row><input id=nn placeholder="Додати вручну (нік)" style="flex:1;min-width:180px"><button class="b ghost" id=add>Додати</button></div>
  <label class=search>${svg('search')}<input id=q type=search placeholder="Пошук за ніком" autocomplete=off></label>
@@ -203,12 +203,12 @@ async function auto(){const my=nav;const [s,st]=await Promise.all([api('settings
  <button class="b big ${st.running?'red':''}" id=run>${st.running?'Зупинити автоматизацію':'Запустити автоматизацію'}</button></section>
  <div class=card style="margin-top:14px"><label class=line><span>Щоденне надсилання літер</span><span class=sw><input type=checkbox id=daily ${s.daily_on=='1'?'checked':''}><span></span></span></label>
  <div class=line style="cursor:default"><span>Відповідати на відеоролики<br><small>завжди увімкнено (вибраним контактам)</small></span><span class=sta>завжди</span></div></div>
- <div class=card style="margin:14px 0"><b>Отримувачі</b><p>Літери та смайлики надсилаються <b>лише вибраним</b> контактам. Вибрано: ${rc.length}.${rc.length?'':' Нікому нічого не буде надіслано — оберіть людей у «Контактах».'}</p><div class=row>${rc.map(x=>`<span class=chip>${av(x)}${esc(x.name)}</span>`).join('')}</div><button class="b ghost" id=chg>Змінити вибір</button></div>
- <div class=card><div class=row style="margin:0 0 14px"><label>Смайлик<br><input id=emoji value="${esc(s.emoji)}" size=4></label><label>Час надсилання<br><input id=time type=time value="${esc(s.send_time)}"></label><label>Часовий пояс<br><input id=tz value="${esc(s.tz)}"></label></div>
+ <div class=card style="margin:14px 0"><b>Отримувачі</b><p>Літери та відповіді на відео надсилаються <b>лише вибраним</b> контактам. Вибрано: ${rc.length}.${rc.length?'':' Нікому нічого не буде надіслано — оберіть людей у «Контактах».'}</p><div class=row>${rc.map(x=>`<span class=chip>${av(x)}${esc(x.name)}</span>`).join('')}</div><button class="b ghost" id=chg>Змінити вибір</button></div>
+ <div class=card><div class=row style="margin:0 0 14px"><label style="flex:1;min-width:240px">Текст відповіді на відео<br><input id=emoji value="${esc(s.emoji)}" maxlength=300 placeholder="Напр.: 🙂 або будь-який текст" style="width:100%"></label><label>Пауза між повідомленнями, с<br><input id=cd type=number min=0 max=3600 step=1 value="${esc(s.cooldown)}" style="width:120px"></label><label>Час надсилання<br><input id=time type=time value="${esc(s.send_time)}"></label><label>Часовий пояс<br><input id=tz value="${esc(s.tz)}"></label></div>
  <button class=b id=save>Зберегти</button></div>`,my))return;
  $('#run').onclick=async()=>{await api('running','POST',{on:!st.running});toast(st.running?'Автоматизацію зупинено':'Автоматизацію запущено');auto()};
  $('#chg').onclick=()=>go('contacts');
- $('#save').onclick=async()=>{await api('settings','PUT',{daily_on:$('#daily').checked?'1':'0',emoji:$('#emoji').value,send_time:$('#time').value,tz:$('#tz').value});toast('Збережено')}}
+ $('#save').onclick=async()=>{await api('settings','PUT',{daily_on:$('#daily').checked?'1':'0',emoji:$('#emoji').value,cooldown:$('#cd').value,send_time:$('#time').value,tz:$('#tz').value});toast('Збережено')}}
 
 async function hist(k='all'){const my=nav;const h=await api('history?kind='+k+'&limit=200');if(!h)return;
  if(!paint(`<h2>Історія</h2><div class=row><select id=k><option value=all ${k=='all'?'selected':''}>Усі дії</option><option value=letter ${k=='letter'?'selected':''}>Автоповідомлення</option><option value=video ${k=='video'?'selected':''}>Відео та відповіді</option></select></div>
