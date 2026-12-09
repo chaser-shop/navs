@@ -109,12 +109,16 @@ def scroll_list(pg, mode="down"):  # як користувач: колесо м�
     pg.wait_for_timeout(1200)
 
 
-def item_user(it):  # @username зі посилання на профіль у рядку чату (якщо TikTok його там віддає)
+def item_user(it):
     try:
-        h = it.evaluate("e => { const a = e.querySelector('a[href*=\"/@\"]') || e.closest('a[href*=\"/@\"]'); return a ? a.getAttribute('href') : null }")
-        m = re.search(r"/@([A-Za-z0-9._]{1,40})", h or "")
-        return m.group(1) if m else None
-    except Exception: return None
+        href = it.evaluate("""e => {
+          const link = e.closest('a[href*="/@"]') || e.querySelector('a[href*="/@"]');
+          return link && link.origin === location.origin ? link.pathname : null;
+        }""")
+        match = re.fullmatch(r"/@([A-Za-z0-9._]{1,40})/?", href or "")
+        return match.group(1) if match else None
+    except Exception:
+        return None
 
 WAIT_IMG_JS = """i => (i.complete && i.naturalWidth > 0) ? true : new Promise(r => {
   i.addEventListener('load', () => r(true), {once: true}); i.addEventListener('error', () => r(false), {once: true});
@@ -135,7 +139,10 @@ def shot_avatar(it):  # знімок самого елемента аватар�
 HEADER_USER_JS = r"""() => { const out = [];
   for (const a of document.querySelectorAll('a[href*="/@"]')) {
     const r = a.getBoundingClientRect(); if (!r.width || !r.height || r.x < 330 || r.y > 170) continue;
-    const m = (a.getAttribute('href') || '').match(/\/@([A-Za-z0-9._]{1,40})\/?(?:[?#].*)?$/); if (m) out.push(m[1]); }
+    if (a.origin !== location.origin || a.closest('[data-e2e*="conversation-item"], [data-e2e="chat-item"]')) continue;
+    const m = a.pathname.match(/^\/@([A-Za-z0-9._]{1,40})\/?$/);
+    if (m) out.push([m[1], (a.innerText || '').trim()]);
+  }
   return out; }"""
 LINKS_JS = r"""() => [...document.querySelectorAll('a[href*="@"]')].slice(0, 15).map(a => { const r = a.getBoundingClientRect();
   return (a.getAttribute('href') || '').slice(0, 60) + ' @' + Math.round(r.x) + ',' + Math.round(r.y); })"""
@@ -144,31 +151,37 @@ def own_user():
     try: return (json.loads(db.get("profile") or "{}").get("user") or "").lower()
     except Exception: return ""
 
-def header_user(pg, skip=()):  # @username співрозмовника з посилання в шапці відкритого чату (не свій і не попередній)
-    me = own_user()
+def user_via_chat(pg, it, name, me):
     try:
-        for u in pg.evaluate(HEADER_USER_JS):
-            if u.lower() != me and u not in skip: return u
-    except Exception: pass
-    return None
-
-def user_via_chat(pg, it, prev):  # клік по чату → читаємо профіль із шапки (чат стає прочитаним)
-    try:
+        previous = {u.lower() for u, _ in pg.evaluate(HEADER_USER_JS)}
         it.click()
-        try: pg.wait_for_selector('[data-e2e="dm-new-chatbox"]', timeout=6000)
-        except Exception: pass
-        for _ in range(10):  # шапка оновлюється не миттєво: чекаємо, поки з'явиться інший нік, ніж у попереднього чату
-            u = header_user(pg, skip={prev} if prev else ())
-            if u: return u
+        try:
+            pg.wait_for_selector('[data-e2e="dm-new-chatbox"]', timeout=6000)
+        except Exception:
+            pass
+        for _ in range(10):
+            links = [(u, label) for u, label in pg.evaluate(HEADER_USER_JS) if u.lower() != me]
+            handles = {u.lower() for u, _ in links}
+            if len(handles) == 1:
+                user = links[0][0]
+                # A previously visible handle is valid if its link identifies this chat.
+                if user.lower() not in previous or any(name in label.splitlines() for _, label in links):
+                    return user
             pg.wait_for_timeout(300)
-    except Exception: pass
+    except Exception:
+        pass
     return None
 
-def scan(pg, have=(), have_users=None):  # прокручує весь список; повертає (нік, вогник, аватарка, @username); have_users=None — не шукати @username
-    scroll_list(pg, "top"); seen = {}; dups = set(); idle = 0; tries = {}; prev = None; got = fail = 0; dumped = False
+def scan(pg, have=(), refresh_users=False):
+    scroll_list(pg, "top"); seen = {}; dups = set(); idle = 0; tries = {}; got = fail = 0; dumped = False
+    me = own_user() if refresh_users else ""
+    heartbeat_at = time.monotonic()
     for _ in range(100):
         new = 0; step = set()
         for it in items(pg):
+            if refresh_users and time.monotonic() - heartbeat_at >= 30:
+                db.put("heartbeat", time.time())
+                heartbeat_at = time.monotonic()
             name = item_info(it)[0]
             if not name: continue
             if name in step: dups.add(name)
@@ -176,9 +189,9 @@ def scan(pg, have=(), have_users=None):  # прокручує весь спис�
             if name not in seen:
                 streak = it.query_selector('[data-e2e*="streak"], [aria-label*="treak"], [aria-label*="огник"]') is not None
                 av = None if name in have else shot_avatar(it); user = item_user(it)
-                if not user and have_users is not None and name not in have_users:
-                    user = user_via_chat(pg, it, prev)
-                    if user: prev = user; got += 1
+                if not user and refresh_users:
+                    user = user_via_chat(pg, it, name, me)
+                    if user: got += 1
                     else:
                         fail += 1
                         if not dumped:
@@ -193,7 +206,7 @@ def scan(pg, have=(), have_users=None):  # прокручує весь спис�
         if idle >= 4: break
         scroll_list(pg, "down")
     scroll_list(pg, "top")
-    if have_users is not None: db.log("info", None, f"Профілі з шапки чату: знайдено {got}, не знайдено {fail}", "ok" if got or not fail else "error")
+    if refresh_users: db.log("info", None, f"Профілі з шапки чату: знайдено {got}, не знайдено {fail}", "ok" if got or not fail else "error")
     if dups: db.log("info", None, "Чати з однаковим іменем об'єднано в один контакт: " + ", ".join(sorted(dups))[:200], "error")
     return [(n, v[0], v[1], v[2]) for n, v in seen.items()]
 
@@ -246,8 +259,7 @@ def chat_videos(pg):  # лише ВХІДНІ відео (повідомленн
 def sync_contacts(pg, users=True):
     with db.cur() as k:
         k.execute("select name from contacts where avatar is not null"); have = {r["name"] for r in k.fetchall()}
-        k.execute("select name from contacts where username is not null"); have_users = {r["name"] for r in k.fetchall()}
-    found = scan(pg, have, have_users if users else None)
+    found = scan(pg, have, refresh_users=users)
     with db.cur() as k:
         k.execute("update contacts set streak=false")
         for n, s, a, u in found:

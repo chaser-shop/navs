@@ -192,7 +192,7 @@ async function contacts(){const my=nav;const c=await api('contacts');if(!c)retur
  list.onchange=async e=>{const b=e.target;if(b.dataset.i===undefined)return;const x=c[b.dataset.i];
   try{await api('contacts/toggle','POST',{name:x.name,enabled:b.checked});x.enabled=b.checked;b.closest('.crow').classList.toggle('on',b.checked);cnt()}catch(_){b.checked=!b.checked}};
  const bulk=async v=>{await api('contacts/bulk','POST',{enabled:v,streak_only:false});c.forEach(x=>x.enabled=v);draw(true);cnt()};
- $('#rf').onclick=async()=>{await api('refresh','POST');toast('Команду надіслано. Оновіть сторінку приблизно за хвилину')};
+ $('#rf').onclick=async()=>{await api('refresh','POST');toast('Команду надіслано. Коли в історії з’явиться «Знайдено чатів», відкрийте контакти знову')};
  $('#all').onclick=()=>bulk(true);$('#none').onclick=()=>bulk(false);
  $('#add').onclick=async()=>{await api('contacts/add','POST',{name:$('#nn').value});toast('Додано');contacts()};
  $('#q').oninput=()=>draw(true)}
