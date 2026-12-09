@@ -12,6 +12,7 @@ SEL = dict(item='[data-e2e="dm-new-conversation-item"]', name='[data-e2e="dm-new
            msg='[data-e2e="chat-item"]', alt='[data-e2e*="conversation-item"]',
            input='[data-e2e="dm-new-chatbox"] [contenteditable="true"], [data-e2e="message-input-area"] [contenteditable="true"], div[contenteditable="true"]')
 _last_video = 0
+_last_send = 0.0
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 def grab_profile(pg):
@@ -215,9 +216,22 @@ def open_chat(pg, name):  # точний збіг ніку + прокрутка 
         scroll_list(pg, "down")
     return False
 
+def cooldown_wait():  # пауза між двома надсиланнями; налаштовується в панелі (секунди)
+    try: gap = max(0, int(db.get("cooldown") or 0))
+    except ValueError: gap = 0
+    end = _last_send + gap
+    while True:
+        left = end - time.time()
+        if left <= 0: return
+        db.put("heartbeat", time.time())  # щоб панель не вважала воркер «мертвим» під час довгої паузи
+        time.sleep(min(left, 15))
+
 def send(pg, text):
+    global _last_send
+    cooldown_wait()
     box = pg.locator(SEL["input"]).first; box.click(); box.fill(text)
     pg.keyboard.press("Enter"); pg.wait_for_timeout(800)
+    _last_send = time.time()
 
 def chat_videos(pg):  # лише ВХІДНІ відео (повідомлення в лівій половині екрана)
     out = []

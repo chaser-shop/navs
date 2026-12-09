@@ -12,7 +12,7 @@ app.on_event("startup")(db.init)
 def auth(r: Request):
     if not r.session.get("ok"): raise HTTPException(401)
 D = [Depends(auth)]
-KEYS = {"streak_only", "daily_on", "emoji", "send_time", "tz"}
+KEYS = {"streak_only", "daily_on", "emoji", "send_time", "tz", "cooldown"}
 
 @app.get("/health")
 def health(): return {"ok": True}
@@ -54,6 +54,15 @@ async def put_settings(r: Request):
     if "tz" in d:
         try: ZoneInfo(d["tz"])
         except Exception: raise HTTPException(400, "Невірний часовий пояс")
+    if "cooldown" in d:  # пауза між повідомленнями, секунди
+        try:
+            c = int(d["cooldown"]); assert 0 <= c <= 3600
+        except Exception: raise HTTPException(400, "Затримка: ціле число від 0 до 3600 секунд")
+        d["cooldown"] = str(c)
+    if "emoji" in d:  # ключ лишився «emoji» для сумісності, але тут може бути будь-який текст
+        t = " ".join(str(d["emoji"]).split())
+        if not t or len(t) > 300: raise HTTPException(400, "Текст відповіді: від 1 до 300 символів")
+        d["emoji"] = t
     for k, v in d.items():
         if k in KEYS: db.put(k, v)
     return {"ok": True}
